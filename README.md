@@ -2,6 +2,8 @@
 
 Carte électronique interactive en 2,5D (React, TypeScript, SVG) d'une alimentation à découpage flyback auto-oscillante (RCC) à double sortie isolée.
 
+**Ouvrir l'application :** https://redatest.github.io/awesome_smps/
+
 ## Lancer l'application
 
 Il faut Node.js 20.19 ou plus récent.
