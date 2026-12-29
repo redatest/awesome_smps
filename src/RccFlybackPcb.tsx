@@ -1,7 +1,8 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
+import ParcoursPanel from "./ParcoursPanel";
+import { TRIP, impact, type Fault, type Out } from "./parcours";
 
 type P = [number, number];
-type Fault = "ok" | "r3" | "snub" | "c2" | "d8" | "c7" | "ok1" | "c5";
 
 const FAULTS: Record<Fault, { label: string; state: string; bad: string[]; test: string }> = {
   ok: { label: "Aucune", state: "Marche normale : oscillation RCC, sorties régulées.", bad: [],
@@ -286,6 +287,31 @@ const CSS = `
 .rcc .panel .lnk{border:0;padding:0;background:none;text-align:left;text-decoration:underline;text-decoration-color:var(--line);text-underline-offset:3px;font-weight:inherit}
 .rcc .sw{display:inline-block;width:9px;height:9px;border-radius:2px;margin-right:6px}
 .rcc .flt{color:#d6453f;font-weight:600}
+.rcc button[aria-pressed=true]{background:#1f6fb8;border-color:#1f6fb8;color:#fff}
+.rcc .outs,.rcc .nav{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:10px}
+.rcc .steps{display:grid;grid-template-columns:repeat(9,minmax(0,1fr));gap:3px;margin-top:10px}
+.rcc .steps button{padding:4px 0;font-variant-numeric:tabular-nums}
+.rcc .steps .lost{color:var(--mut);border-style:dashed;text-decoration:line-through}
+.rcc .steps .bad{border-color:#d6453f;color:#d6453f;font-weight:700}
+.rcc .steps [aria-current]{background:#1f6fb8;border-color:#1f6fb8;color:#fff}
+.rcc .steps .bad[aria-current]{background:#c23a34;border-color:#c23a34}
+.rcc .trip h4{margin:14px 0 2px;font-size:15px;line-height:1.3}
+.rcc .trip h5{margin:16px 0 4px;font-size:14px}
+.rcc .trip .note{padding:6px 10px;border-left:3px solid var(--mut);background:var(--bg)}
+.rcc .trip .note.err{border-color:#d6453f}
+.rcc .trip details,.rcc .trip .aside{border-top:1px solid var(--line);padding:6px 0}
+.rcc .trip summary{cursor:pointer;font-weight:600}
+.rcc .trip details p,.rcc .trip .aside p{margin:5px 0 0}
+.rcc .boucle{margin-top:8px}
+.rcc .tag{display:inline-block;min-width:52px;text-align:center;border-radius:3px;padding:0 6px;font-weight:600;color:#10202a}
+.rcc .tag.go{background:#ff9d2e}.rcc .tag.back{background:#3fd0ff}
+.rcc .trip .masse{margin-top:10px;border-bottom:1px solid var(--line)}
+.rcc .trip .sim{margin:8px 6px 2px 0;font-size:13px;text-align:left}
+.rcc .trip .head{width:100%;text-align:left;border:0;padding:0;background:none;font-weight:600}
+.rcc .trip .head::before{content:"+";display:inline-block;width:16px}
+.rcc .trip .head[aria-expanded=true]::before{content:"\\2212"}
+@container(min-width:680px){.rcc .cols.on{grid-template-columns:minmax(0,1fr) 300px}.rcc .cols.on .board{position:sticky;top:8px}}
+.rcc .comp{transition:opacity .2s}
 .rcc .comp:focus{outline:none}.rcc .comp:focus-visible{outline:2px solid #fff}
 .rcc .net{transition:opacity .12s}
 .rcc .flow{stroke-dasharray:1 4;animation:rccf .8s linear infinite;pointer-events:none}
@@ -329,6 +355,17 @@ export default function RccFlybackPcb() {
   const [sel, setSel] = useState<Tip | null>(null);
   const [motion, setMotion] = useState("slow");
   const [box, setBox] = useState<Box>(HOME);
+  const [trip, setTrip] = useState<{ out: Out; step: number; aside: number | null; loop: number; back: string } | null>(null);
+  const step = trip && TRIP[trip.out][trip.step];
+  const aside = trip && trip.aside !== null ? step?.asides?.[trip.aside] : undefined;
+  const loop = trip && step ? aside?.loop ?? step.loops[trip.loop] : null;
+  // Change d'étape et règle la vue du courant ; la vue d'origine revient à la sortie du parcours
+  const goTrip = (out: Out, i: number) => {
+    setTrip({ out, step: i, aside: null, loop: 0, back: trip?.back ?? view });
+    setView(TRIP[out][i].view);
+    setSel(null); setTip(null);
+  };
+  const quitTrip = () => { if (trip) setView(trip.back); setTrip(null); setSel(null); };
   const tipRef = useRef<HTMLDivElement>(null);
   const pos = useRef<P>([0, 0]);
   // Place l'infobulle près du curseur sans sortir de l'écran
@@ -342,10 +379,10 @@ export default function RccFlybackPcb() {
   };
   useLayoutEffect(place);
   useEffect(() => {
-    const esc = (e: KeyboardEvent) => { if (e.key === "Escape") { setTip(null); setSel(null); } };
+    const esc = (e: KeyboardEvent) => { if (e.key !== "Escape") return; setTip(null); if (sel) setSel(null); else quitTrip(); };
     window.addEventListener("keydown", esc);
     return () => window.removeEventListener("keydown", esc);
-  }, []);
+  }, [sel, trip]);
   const svgRef = useRef<SVGSVGElement>(null);
   const fingers = useRef(new Map<number, P>());
   const dragged = useRef(false);
@@ -593,7 +630,7 @@ export default function RccFlybackPcb() {
     return fault === "ok1" ? ["Non alimentée", 0] : [`≈ ${f(Math.max(0, anode - 1.1))}`, 1];
   };
   const focus = tip ?? sel;
-  const lit = !focus ? null : focus.kind === "n" ? [focus.id] : Object.keys(PINS[focus.id]).map((k) => PIN_NET[`${focus.id}.${k}`]);
+  const lit = !focus ? (loop ? [...loop.nets, ...(aside?.nets ?? step!.nets)] : null) : focus.kind === "n" ? [focus.id] : Object.keys(PINS[focus.id]).map((k) => PIN_NET[`${focus.id}.${k}`]);
   const netCol = (n: string) => (power ? (lit?.includes(n) ? VHOT : VCOL)[netV(n)[1]] : "#a08f62");
   // Un réseau est parcouru par un courant si le circuit fonctionne et si la LED d'OK1 est alimentée
   const flowing = (n: string) => running && (iled > 0 || !["LEDA", "LEDK", "VAUX", "EOK"].includes(n));
@@ -615,7 +652,33 @@ export default function RccFlybackPcb() {
       return k === "a" && len > 4.5 ? [tri(m - 1.3, -1, `${i}-${j}a`), tri(m + 1.3, 1, `${i}-${j}b`)] : k === "a" ? [] : [tri(m, 1, `${i}-${j}`)];
     }).flat();
   });
-  const dim = (n: string) => (lit && !lit.includes(n) ? 0.3 : 1);
+  // Pendant le parcours, seule la boucle de courant affichée reste bien visible
+  const dim = (n: string) => (loop && !focus ? 0.3 : !lit || lit.includes(n) ? 1 : 0.3);
+  const hit = trip && impact(fault, trip.out);
+  const live = !!loop && running && !(hit?.stop && trip!.step + 1 >= hit.at) && !(fault === "ok1" && aside?.loop === loop && loop.comps.includes("OK1"));
+  const GO = "#ff9d2e", BACK = "#3fd0ff";
+  // Tronçons de piste sous les composants ; traversées des composants en pointillés par-dessus
+  const loopTracks = loop && ([["go", GO], ["back", BACK]] as const).flatMap(([k, c]) => loop[k].map((p, i) => (
+    <g key={k + i} fill="none" strokeLinejoin="round" strokeLinecap="round" pointerEvents="none">
+      <polyline points={pts(p)} stroke="#0c1f18" strokeWidth={2} />
+      <polyline points={pts(p)} stroke={live ? c : "#9aa5a0"} strokeWidth={1.3} strokeDasharray={live ? undefined : "1.5 1.8"} />
+      {live && <polyline className="flow m" points={pts(p)} stroke="#fff" strokeWidth={0.4} />}
+      {live && arrows(p, "m")}
+    </g>
+  )));
+  // La dernière traversée, en blanc, referme la boucle à l'intérieur de la source
+  const legs = loop ? [...loop.go, ...loop.back] : [];
+  const loopCross = legs.map((prev, i) => {
+    const q = legs[(i + 1) % legs.length], z = 1.5;
+    const [x1, y1] = pr(prev[prev.length - 1], z), [x2, y2] = pr(q[0], z);
+    const c = !live ? "#9aa5a0" : i === legs.length - 1 ? "#fff" : i < loop!.go.length ? GO : BACK;
+    return <g key={i} pointerEvents="none" strokeLinecap="round">
+      <line x1={x1} y1={y1} x2={x2} y2={y2} stroke="#0c1f18" strokeWidth={1.1} opacity={0.6} />
+      <line x1={x1} y1={y1} x2={x2} y2={y2} stroke={c} strokeWidth={0.7} strokeDasharray="0.1 1.4" />
+    </g>;
+  });
+  const here = (id: string) => !!step && (step.comps.includes(id) || !!aside?.comps.includes(id));
+  const fade = (id: string) => (!step || here(id) || (power && FAULTS[fault].bad.includes(id)) || (sel?.kind === "c" && sel.id === id) ? 1 : loop?.comps.includes(id) ? 1 : 0.28);
 
   return (
     <div className={`rcc m-${motion}`}>
@@ -623,6 +686,7 @@ export default function RccFlybackPcb() {
       <div className="tools">
         <fieldset><legend>État de la carte</legend>
           <button onClick={() => setPower(!power)}>{power ? "Couper le secteur" : "Mettre sous tension"}</button>
+          <button aria-pressed={!!trip} onClick={() => (trip ? quitTrip() : goTrip("5", 0))}>Suivre la tension</button>
           <label>Panne <select value={fault} onChange={(e) => setFault(e.target.value as Fault)}>
             {(Object.keys(FAULTS) as Fault[]).map((k) => <option key={k} value={k}>{FAULTS[k].label}</option>)}
           </select></label>
@@ -647,7 +711,7 @@ export default function RccFlybackPcb() {
         {out2 > 16 && " Alerte : OUT2 dépasse la tension de C7 (16 V)."}
       </p>
 
-      <div className="work"><div className="cols"><div className="board">
+      <div className="work"><div className={"cols" + (trip ? " on" : "")}><div className="board">
       <svg ref={svgRef} viewBox={`${box.x} ${box.y} ${box.w} ${(box.w * VH) / VW}`} role="group"
         style={{ touchAction: zoomed ? "none" : "pan-y", cursor: zoomed ? "grab" : undefined }}
         onClick={() => { if (!dragged.current) setSel(null); }}
@@ -672,7 +736,7 @@ export default function RccFlybackPcb() {
                   opacity={under ? 0.75 : 1} strokeDasharray={under ? "1.6 1.2" : undefined} />
               </g>
             ))}
-            {FLOWS.filter((q) => q[1] === face && q[2].includes(view) && flowing(q[0])).map(([n, , , k, p], i) => (
+            {!loop && FLOWS.filter((q) => q[1] === face && q[2].includes(view) && flowing(q[0])).map(([n, , , k, p], i) => (
               <g key={"f" + i} opacity={dim(n)} pointerEvents="none">
                 <polyline className={`flow ${k}${hiccup ? " hic" : ""}`} points={pts(p)} stroke="#f2f4ee" opacity={0.8} strokeWidth={k === "s" ? 0.25 : 0.36} />
                 {arrows(p, k)}
@@ -682,6 +746,7 @@ export default function RccFlybackPcb() {
         ))}
         {JUNCTIONS.map(([jx, jy, n]) => { const [x, y] = pr([jx, jy]);
           return <circle key={`${jx},${jy}`} cx={x} cy={y} r={0.85} fill={netCol(n)} opacity={dim(n)} pointerEvents="none" />; })}
+        {loopTracks}
         {[["HV, relié au secteur", 62, 6], ["LV, isolé", 107, 6]].map(([s, x, y]) => { const [px, py] = pr([+x, +y]);
           return <text key={s} x={px} y={py} fill="#fff" fontSize={2.6} textAnchor="middle" pointerEvents="none">{s}</text>; })}
 
@@ -700,7 +765,7 @@ export default function RccFlybackPcb() {
           return (
             <g key={id} className="comp" tabIndex={0} role="button" aria-label={`${id}, ${PARTS[id].name}`} {...hover("c", id)}
               onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); setSel(chosen && !tip ? null : { kind: "c", id }); } }}
-              style={{ cursor: "pointer", filter: chosen ? rim("#fff", 0.4) : bad ? rim("#ff5a52", 0.5)
+              style={{ cursor: "pointer", opacity: fade(id), filter: chosen ? rim("#fff", 0.4) : bad ? rim("#ff5a52", 0.5) : here(id) ? rim("#fff", 0.3)
               : on && halo > 0 ? rim("#f0b661", halo) : undefined }}>
               <g opacity={absent ? 0.25 : 1}>{part([id, x, y, w, d, h, bad ? "#b32626" : color])}</g>
               <text x={lx} y={ly + (axial && !side && !moved ? 0 : 0.6)} fontSize={2.1} fontWeight={600} fill="#fff" stroke="#12241c" strokeWidth={0.5} pointerEvents="none"
@@ -708,12 +773,13 @@ export default function RccFlybackPcb() {
             </g>
           );
         })}
+        {loopCross}
         {COMPS.flatMap(([id, x, y]) => (SHOW_PINS.includes(id) || (focus?.kind === "c" && focus.id === id) ? Object.entries(PINS[id]).map(([k, p]) => {
           // Borniers : L et N à gauche des vis, OUT1, OUT2 et COM sous les vis
           const conn = id[0] === "J", inside = conn || id === "TR1" || id === "OK1";
           const [tx, ty] = conn ? pr(id === "J1" ? [2.7, p[1]] : [139, p[1] + 3.9], 3.9)
             : pr(inside ? [p[0] + Math.sign(x - p[0]) * 3.1, p[1]] : [p[0] + 1.9, p[1] - 1], inside ? 5 : 0);
-          return <text key={id + k} x={tx} y={ty + (inside ? 0.6 : 0)} fontSize={1.9} fontWeight={600} fill="#ffe9a8" stroke="#12241c" strokeWidth={0.45} paintOrder="stroke"
+          return <text key={id + k} opacity={fade(id)} x={tx} y={ty + (inside ? 0.6 : 0)} fontSize={1.9} fontWeight={600} fill="#ffe9a8" stroke="#12241c" strokeWidth={0.45} paintOrder="stroke"
             textAnchor={conn ? "middle" : inside ? (x > p[0] ? "start" : "end") : pinName(id, k).length > 1 ? "start" : "middle"} pointerEvents="none">{pinName(id, k)}</text>;
         }) : []))}
       </svg>
@@ -723,8 +789,12 @@ export default function RccFlybackPcb() {
         <button disabled={!zoomed} onClick={() => setBox(HOME)}>Recentrer</button>
       </div>
       </div>
-      <aside className="panel" aria-label="Fiche" aria-live="polite">
-        {!sel ? <>
+      <aside className="panel" aria-label={trip && !sel ? "Parcours" : "Fiche"} aria-live={trip && !sel ? "off" : "polite"}>
+        {trip && !sel ? <ParcoursPanel out={trip.out} step={trip.step} aside={trip.aside} loop={trip.loop} live={live} fault={fault} power={power}
+          faultLabel={(f) => FAULTS[f].label} netV={netV} netCol={netCol} onGo={goTrip} onLoop={(i) => setTrip({ ...trip, loop: i })} onAside={(i) => setTrip({ ...trip, aside: i })}
+          onFault={(f) => { setPower(true); setFault(f); }} onPower={() => setPower(true)}
+          onPart={(id) => setSel({ kind: "c", id })} onNet={(id) => setSel({ kind: "n", id })} onClose={quitTrip} />
+        : !sel ? <>
           <h3>Mesures de la carte</h3>
           <table><tbody>
             {([["Rail HV", "HV"], ["Collecteur T2", "COL"], ["Sortie OUT1", "OUT1"], ["Sortie OUT2", "OUT2"]] as const).map(([l, n]) => (
@@ -736,7 +806,7 @@ export default function RccFlybackPcb() {
           <p><b>Contrôles au banc :</b> {FAULTS[fault].test}</p>
           <p className="mut">Cliquez sur un composant ou une piste pour ouvrir sa fiche.</p>
         </> : <>
-          <button className="close" onClick={() => setSel(null)}>Fermer la fiche</button>
+          <button className="close" onClick={() => setSel(null)}>{trip ? "Retour au parcours" : "Fermer la fiche"}</button>
           {sel.kind === "c" ? <>
             <h3>{sel.id} : {PARTS[sel.id].name}</h3>
             <div className="mut">{PARTS[sel.id].val}</div>
