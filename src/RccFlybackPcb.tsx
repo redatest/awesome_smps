@@ -1,5 +1,6 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
-import ParcoursPanel from "./ParcoursPanel";
+import ParcoursPanel, { stateLabel } from "./ParcoursPanel";
+import type { Loop } from "./boucles";
 import { TRIP, impact, type Fault, type Out } from "./parcours";
 
 type P = [number, number];
@@ -289,7 +290,7 @@ const CSS = `
 .rcc .flt{color:#d6453f;font-weight:600}
 .rcc button[aria-pressed=true]{background:#1f6fb8;border-color:#1f6fb8;color:#fff}
 .rcc .outs,.rcc .nav{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:10px}
-.rcc .steps{display:grid;grid-template-columns:repeat(9,minmax(0,1fr));gap:3px;margin-top:10px}
+.rcc .steps{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:3px;margin-top:10px}
 .rcc .steps button{padding:4px 0;font-variant-numeric:tabular-nums}
 .rcc .steps .lost{color:var(--mut);border-style:dashed;text-decoration:line-through}
 .rcc .steps .bad{border-color:#d6453f;color:#d6453f;font-weight:700}
@@ -302,6 +303,10 @@ const CSS = `
 .rcc .trip details,.rcc .trip .aside{border-top:1px solid var(--line);padding:6px 0}
 .rcc .trip summary{cursor:pointer;font-weight:600}
 .rcc .trip details p,.rcc .trip .aside p{margin:5px 0 0}
+.rcc .etats{display:flex;flex-wrap:wrap;gap:5px;margin-top:8px}
+.rcc .etats span{border:1px solid #d6453f;border-radius:3px;padding:1px 7px;font-size:13px;font-weight:600}
+.rcc .etats .mid{background:#ffd479;border-color:#ffd479;color:#2a1f00}
+.rcc .etats .on{background:#1f7a43;border-color:#1f7a43;color:#fff}
 .rcc .boucle{margin-top:8px}
 .rcc .tag{display:inline-block;min-width:52px;text-align:center;border-radius:3px;padding:0 6px;font-weight:600;color:#10202a}
 .rcc .tag.go{background:#ff9d2e}.rcc .tag.back{background:#3fd0ff}
@@ -360,10 +365,17 @@ export default function RccFlybackPcb() {
   const aside = trip && trip.aside !== null ? step?.asides?.[trip.aside] : undefined;
   const loop = trip && step ? aside?.loop ?? step.loops[trip.loop] : null;
   // Change d'étape et règle la vue du courant ; la vue d'origine revient à la sortie du parcours
-  const goTrip = (out: Out, i: number) => {
-    setTrip({ out, step: i, aside: null, loop: 0, back: trip?.back ?? view });
-    setView(TRIP[out][i].view);
+  const goTrip = (out: Out, i: number, l = 0) => {
+    setTrip({ out, step: i, aside: null, loop: l, back: trip?.back ?? view });
+    setView(TRIP[out][i].loops[l].view ?? TRIP[out][i].view);
     setSel(null); setTip(null);
+  };
+  // Pendant le parcours, l'état de T2 mène à l'étape correspondante : 6 s'il conduit, 7 s'il est bloqué
+  const pickView = (v: string) => { if (!trip) setView(v); else if (v !== "A") (v === "1" ? goTrip(trip.out, 5, 2) : goTrip(trip.out, 6)); };
+  const pickLoop = (i: number) => {
+    if (!trip || !step) return;
+    setTrip({ ...trip, loop: i, aside: null });
+    setView(step.loops[i].view ?? step.view);
   };
   const quitTrip = () => { if (trip) setView(trip.back); setTrip(null); setSel(null); };
   const tipRef = useRef<HTMLDivElement>(null);
@@ -655,10 +667,10 @@ export default function RccFlybackPcb() {
   // Pendant le parcours, seule la boucle de courant affichée reste bien visible
   const dim = (n: string) => (loop && !focus ? 0.3 : !lit || lit.includes(n) ? 1 : 0.3);
   const hit = trip && impact(fault, trip.out);
-  const live = !!loop && running && !(hit?.stop && trip!.step + 1 >= hit.at) && !(fault === "ok1" && aside?.loop === loop && loop.comps.includes("OK1"));
+  const live = !!loop && running && !(hit?.stop && trip!.step + 1 >= hit.at) && !(fault === "ok1" && loop.comps.includes("OK1"));
   const GO = "#ff9d2e", BACK = "#3fd0ff";
   // Tronçons de piste sous les composants ; traversées des composants en pointillés par-dessus
-  const loopTracks = loop && ([["go", GO], ["back", BACK]] as const).flatMap(([k, c]) => loop[k].map((p, i) => (
+  const tracksOf = (l: Loop) => ([["go", GO], ["back", BACK]] as const).flatMap(([k, c]) => l[k].map((p, i) => (
     <g key={k + i} fill="none" strokeLinejoin="round" strokeLinecap="round" pointerEvents="none">
       <polyline points={pts(p)} stroke="#0c1f18" strokeWidth={2} />
       <polyline points={pts(p)} stroke={live ? c : "#9aa5a0"} strokeWidth={1.3} strokeDasharray={live ? undefined : "1.5 1.8"} />
@@ -667,18 +679,18 @@ export default function RccFlybackPcb() {
     </g>
   )));
   // La dernière traversée, en blanc, referme la boucle à l'intérieur de la source
-  const legs = loop ? [...loop.go, ...loop.back] : [];
-  const loopCross = legs.map((prev, i) => {
+  const crossOf = (l: Loop) => [...l.go, ...l.back].map((prev, i, legs) => {
     const q = legs[(i + 1) % legs.length], z = 1.5;
     const [x1, y1] = pr(prev[prev.length - 1], z), [x2, y2] = pr(q[0], z);
-    const c = !live ? "#9aa5a0" : i === legs.length - 1 ? "#fff" : i < loop!.go.length ? GO : BACK;
+    const c = !live ? "#9aa5a0" : i === legs.length - 1 ? "#fff" : i < l.go.length ? GO : BACK;
     return <g key={i} pointerEvents="none" strokeLinecap="round">
       <line x1={x1} y1={y1} x2={x2} y2={y2} stroke="#0c1f18" strokeWidth={1.1} opacity={0.6} />
       <line x1={x1} y1={y1} x2={x2} y2={y2} stroke={c} strokeWidth={0.7} strokeDasharray="0.1 1.4" />
     </g>;
   });
-  const here = (id: string) => !!step && (step.comps.includes(id) || !!aside?.comps.includes(id));
-  const fade = (id: string) => (!step || here(id) || (power && FAULTS[fault].bad.includes(id)) || (sel?.kind === "c" && sel.id === id) ? 1 : loop?.comps.includes(id) ? 1 : 0.28);
+  const states = loop?.states ?? step?.states;
+  const here = (id: string) => !!step && ((step.comps.includes(id) && !!loop?.comps.includes(id)) || !!aside?.comps.includes(id));
+  const fade = (id: string) => (!step || here(id) || (power && FAULTS[fault].bad.includes(id)) || (sel?.kind === "c" && sel.id === id) ? 1 : loop?.comps.includes(id) ? 1 : live && (loop?.also?.comps.includes(id) || (states && id in states)) ? 0.7 : 0.28);
 
   return (
     <div className={`rcc m-${motion}`}>
@@ -690,8 +702,8 @@ export default function RccFlybackPcb() {
           <label>Panne <select value={fault} onChange={(e) => setFault(e.target.value as Fault)}>
             {(Object.keys(FAULTS) as Fault[]).map((k) => <option key={k} value={k}>{FAULTS[k].label}</option>)}
           </select></label>
-          <label>Courant <select value={view} onChange={(e) => setView(e.target.value)}>
-            {["A", "1", "2"].map((k) => <option key={k} value={k}>{VIEWS[k]}</option>)}
+          <label>Courant <select value={view} onChange={(e) => pickView(e.target.value)}>
+            {["A", "1", "2"].map((k) => <option key={k} value={k} disabled={!!trip && k === "A"}>{VIEWS[k]}</option>)}
           </select></label>
           <label>R8 <input type="range" min={2.2} max={22} step={0.1} value={r8} onChange={(e) => setR8(+e.target.value)} /> <span className="num">{r8.toFixed(1).replace(".", ",")} kΩ</span></label>
         </fieldset>
@@ -746,7 +758,8 @@ export default function RccFlybackPcb() {
         ))}
         {JUNCTIONS.map(([jx, jy, n]) => { const [x, y] = pr([jx, jy]);
           return <circle key={`${jx},${jy}`} cx={x} cy={y} r={0.85} fill={netCol(n)} opacity={dim(n)} pointerEvents="none" />; })}
-        {loopTracks}
+        {loop?.also && live && fault !== "d8" && <g opacity={0.6}>{tracksOf(loop.also)}</g>}
+        {loop && tracksOf(loop)}
         {[["HV, relié au secteur", 62, 6], ["LV, isolé", 107, 6]].map(([s, x, y]) => { const [px, py] = pr([+x, +y]);
           return <text key={s} x={px} y={py} fill="#fff" fontSize={2.6} textAnchor="middle" pointerEvents="none">{s}</text>; })}
 
@@ -773,7 +786,13 @@ export default function RccFlybackPcb() {
             </g>
           );
         })}
-        {loopCross}
+        {loop?.also && live && fault !== "d8" && <g opacity={0.6}>{crossOf(loop.also)}</g>}
+        {loop && crossOf(loop)}
+        {live && fault !== "d8" && states && Object.entries(states).map(([id, on]) => {
+          const c = COMPS.find((q) => q[0] === id)!, [x, y] = pr([c[1], c[2] + c[4] / 2 + (id === "T2" ? 2.6 : 1.8)]);
+          return <text key={id} x={x} y={y + 0.8} fontSize={2.2} fontWeight={700} textAnchor="middle" fill={typeof on === "string" ? "#ffd479" : on ? "#8df0a8" : "#ffb3ad"} stroke="#12241c"
+            strokeWidth={0.6} paintOrder="stroke" pointerEvents="none">{stateLabel(id, on).slice(id.length + 1)}</text>;
+        })}
         {COMPS.flatMap(([id, x, y]) => (SHOW_PINS.includes(id) || (focus?.kind === "c" && focus.id === id) ? Object.entries(PINS[id]).map(([k, p]) => {
           // Borniers : L et N à gauche des vis, OUT1, OUT2 et COM sous les vis
           const conn = id[0] === "J", inside = conn || id === "TR1" || id === "OK1";
@@ -791,7 +810,7 @@ export default function RccFlybackPcb() {
       </div>
       <aside className="panel" aria-label={trip && !sel ? "Parcours" : "Fiche"} aria-live={trip && !sel ? "off" : "polite"}>
         {trip && !sel ? <ParcoursPanel out={trip.out} step={trip.step} aside={trip.aside} loop={trip.loop} live={live} fault={fault} power={power}
-          faultLabel={(f) => FAULTS[f].label} netV={netV} netCol={netCol} onGo={goTrip} onLoop={(i) => setTrip({ ...trip, loop: i })} onAside={(i) => setTrip({ ...trip, aside: i })}
+          faultLabel={(f) => FAULTS[f].label} netV={netV} netCol={netCol} levelCol={(l) => VCOL[l]} onGo={goTrip} onLoop={pickLoop} onAside={(i) => setTrip({ ...trip, aside: i })}
           onFault={(f) => { setPower(true); setFault(f); }} onPower={() => setPower(true)}
           onPart={(id) => setSel({ kind: "c", id })} onNet={(id) => setSel({ kind: "n", id })} onClose={quitTrip} />
         : !sel ? <>

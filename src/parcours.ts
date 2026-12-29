@@ -1,5 +1,5 @@
-// Parcours guidé de l'énergie, du secteur à une sortie : contenu des 9 étapes
-import { FEEDBACK, LED, LIMIT, MAINS, PRIMARY, SNUBBER, START, SURGE, secondary, type Loop } from "./boucles";
+// Parcours guidé de l'énergie, du secteur à une sortie : contenu des 14 étapes
+import { CORRECT, LED, MAINS, MEASURE, PRIMARY, RESERVE, SNUBBER, SURGE, secondary, type Loop } from "./boucles";
 
 export type Out = "5" | "12";
 export type Fault = "ok" | "r3" | "snub" | "c2" | "d8" | "c7" | "ok1" | "c5";
@@ -14,7 +14,9 @@ export type Step = {
   nets: string[];
   view: "A" | "1" | "2"; // vue du courant affichée pendant l'étape
   loops: Loop[]; // boucles de courant de l'étape
+  sequence?: boolean; // les boucles se succèdent dans le temps : "Suivant" les fait défiler
   volts: [string, string][]; //libellé, réseau
+  states?: Record<string, boolean | string>; // composants qui commutent : conduit (true) ou bloqué (false)
   what: string;
   fails: Failure[];
   asides?: Aside[];
@@ -92,25 +94,27 @@ const INPUT: Step[] = [
     ],
   },
   {
-    title: "Découpage : TR1 stocke l'énergie", comps: ["TR1", "T2", "R10"], nets: ["HV", "COL", "EM", "GND"], view: "1",
-    loops: PRIMARY,
-    volts: [["Entrée du primaire", "HV"], ["Collecteur de T2", "COL"], ["Shunt R10", "EM"]],
-    what: "T2 conduit : le rail HV est appliqué au primaire de TR1. Le courant monte en rampe jusqu'à ≈ 0,4 A et l'énergie s'accumule dans le noyau. Pendant ce temps, les diodes du secondaire sont bloquées : rien ne sort encore.",
+    title: "Découpage : T2 conduit, TR1 stocke l'énergie", comps: ["R3", "R4", "T2", "C3", "R2", "TR1", "R10", "R1", "T1"], nets: ["HV", "COL", "EM", "GND"], view: "1",
+    loops: PRIMARY, sequence: true,
+    volts: [["Entrée du primaire", "HV"], ["Milieu R3-R4", "ST"], ["Base de T2", "BASE"], ["Collecteur de T2", "COL"], ["Shunt R10", "EM"]],
+    states: { T2: true, D7: false, D8: false },
+    what: "R3 et R4 amorcent T2, puis l'enroulement auxiliaire le fait conduire à fond. Le rail HV est alors appliqué au primaire de TR1. Le courant monte en rampe jusqu'à ≈ 0,4 A et l'énergie s'accumule dans le noyau. Pendant ce temps, les diodes du secondaire sont bloquées : TR1 n'envoie rien aux sorties. Quand le courant atteint sa limite, R10 et T1 bloquent T2.",
     fails: [
+      { title: "R3 ou R4 ouverte", cause: "Tension élevée en permanence à leurs bornes, chaleur, soudure fissurée.",
+        symptom: "Rail HV présent, aucune sortie, aucun sifflement.", effect: "La base de T2 ne reçoit rien : T2 ne s'amorce jamais. C2 reste chargé, danger.",
+        check: "≈ 330 kΩ chacune, ≈ 660 kΩ en série. OL désigne la fautive.", sim: "r3" },
+      { title: "C3 ou R2 coupé", cause: "C3 sec ou fissuré, R2 ouverte après un claquage de T2.",
+        symptom: "Rail HV présent, aucune sortie ou démarrage hésitant.", effect: "T2 s'amorce à peine : sans l'aide de l'auxiliaire, l'oscillation ne s'installe pas.",
+        check: "C3 ≈ 22 nF, R2 ≈ 270 Ω." },
       { title: "T2 claqué (C-E en court-circuit)", cause: "Pic de tension mal absorbé par le snubber, ou surchauffe.",
         symptom: "F1 fondu ; R10 et R2 souvent ouvertes.", effect: "Le courant n'est plus découpé : TR1 ne transfère plus rien.",
         check: "T2 en mode diode, puis D5, R5, C4, R10 et R2 avant de remettre sous tension.", sim: "snub" },
+      { title: "T1 ou R1 défaillant", cause: "T1 claqué, R1 ouverte ou soudure fissurée.",
+        symptom: "T2 et F1 détruits, ou aucun démarrage.", effect: "T1 ou R1 ouvert : rien ne limite plus le courant de T2. T1 en court-circuit : la base de T2 reste à la masse, il ne s'amorce pas.",
+        check: "T1 en mode diode, R1 ≈ 1 kΩ, C1 sans court-circuit." },
       { title: "R10 ouverte", cause: "Surintensité lors du claquage de T2.",
         symptom: "Rail HV présent, aucune sortie.", effect: "L'émetteur de T2 n'a plus de retour : aucun courant dans le primaire.",
         check: "≈ 1,5 Ω attendu, résistance des cordons déduite." },
-    ],
-    asides: [
-      { title: "Démarrage", loop: START, comps: ["R3", "R4"], nets: ["HV", "ST", "BASE"], sims: ["r3"],
-        text: "R3 et R4 amènent ≈ 0,5 mA du rail HV à la base de T2 : c'est l'amorçage. Si l'une est ouverte, T2 ne conduit jamais. L'énergie reste dans C2, qui demeure chargé." },
-      { title: "Entretien de l'oscillation", loop: FEEDBACK, comps: ["C3", "R2"], nets: ["AUX", "FB", "BASE"],
-        text: "Dès que T2 conduit, l'enroulement auxiliaire renforce son courant de base par C3 et R2. Au blocage, la tension s'inverse et maintient T2 bloqué. Si C3 ou R2 est coupé, l'oscillation ne s'entretient pas." },
-      { title: "Limite de courant", loop: LIMIT, comps: ["R1", "C1", "T1"], nets: ["EM", "T1B", "BASE"],
-        text: "Quand R10 atteint ≈ 0,65 V, T1 conduit et dérive le courant de base de T2, qui se bloque. Si T1 ou R1 est ouvert, cette limite disparaît et T2 est en danger. Si T1 est en court-circuit, T2 ne démarre pas." },
     ],
   },
 ];
@@ -121,7 +125,8 @@ const transfer = (out: Out): Step => {
     title: "Transfert : TR1 restitue l'énergie", comps: ["TR1"], nets: [s, "COM"], view: "2",
     loops: secondary(out).transfer,
     volts: [["Collecteur de T2", "COL"], ["Secondaire", s], ["Masse isolée", "COM"]],
-    what: "T2 se bloque : les tensions de TR1 s'inversent et le noyau rend son énergie aux secondaires. Aucun fil ne relie les deux côtés, l'énergie traverse l'isolation par le champ magnétique."
+    states: { T2: false, D7: true, D8: true },
+    what: "T2 se bloque : les tensions de TR1 s'inversent, D7 et D8 se mettent à conduire et le noyau rend son énergie aux deux secondaires. Aucun fil ne relie les deux côtés, l'énergie traverse l'isolation par le champ magnétique. Une fois TR1 vidé, D7 et D8 se bloquent, l'auxiliaire relance T2 et un nouveau cycle commence à l'étape 6."
       + (out === "12" ? " L'enroulement du 12 V a plus de spires que celui du 5 V." : ""),
     fails: [
       { title: "Spires en court-circuit", cause: "Surchauffe ou vernis d'isolation abîmé.",
@@ -175,34 +180,113 @@ const RECT: Record<Out, Step> = {
   },
 };
 
-const output = (out: Out): Step => {
-  const net = out === "5" ? "OUT2" : "OUT1";
-  return {
-    title: `Sortie ${out} V`, comps: ["J2"], nets: [net, "COM"], view: "1",
-    loops: secondary(out).output,
-    volts: [[`Sortie ${net}`, net], ["Masse isolée", "COM"]],
-    what: out === "5"
-      ? "J2 livre une tension continue, isolée du secteur. Le 5 V est la sortie mesurée par la régulation : c'est la plus stable."
-      : "J2 livre une tension continue, isolée du secteur. Le 12 V n'est pas mesuré par la régulation : il suit le 5 V par le rapport de spires de TR1 et varie avec la charge de chaque sortie.",
-    fails: [
-      { title: "Charge en court-circuit ou trop gourmande", cause: "Défaut dans l'appareil alimenté.",
-        symptom: "Tension effondrée ou redémarrages répétés.", effect: "Les deux sorties tombent, même si la carte est saine.",
-        check: "Débrancher la charge : si les tensions reviennent, la panne est en aval." },
-      { title: "Mauvais contact sur J2", cause: "Vis desserrée, oxydation ou soudure fissurée.",
-        symptom: `Tension correcte sur ${out === "5" ? "C7" : "C6"}, trop basse sur la charge.`, effect: "Échauffement du bornier et coupures.",
-        check: "Comparer en charge la tension aux bornes du condensateur et sur J2." },
-    ],
-    asides: [
-      { title: "Régulation : informer T2", loop: LED, comps: ["R9", "R8", "U1", "C5", "R7", "OK1", "D6", "C8", "R6", "T1"],
-        nets: ["OUT2", "REF", "LEDA", "LEDK", "AUX", "VAUX", "EOK", "T1B", "BASE"], sims: ["ok1", "c5"],
-        text: "R9 et R8 présentent une fraction du 5 V à U1. Si elle dépasse 2,495 V, U1 allume la LED d'OK1. Côté primaire, OK1, alimenté par D6 et C8, aide T1 à bloquer T2 plus tôt. Si cette boucle est coupée, les deux sorties montent en surtension. Sans C5, elle devient instable." },
-    ],
-  };
+// Étapes 9 et 10 : la charge est alimentée par TR1, puis par le condensateur de sortie
+const supply = (out: Out): Step[] => {
+  const net = out === "5" ? "OUT2" : "OUT1", [d, c] = out === "5" ? ["D8", "C7"] : ["D7", "C6"], l = secondary(out);
+  return [
+    {
+      title: `TR1 alimente la sortie ${out} V`, comps: ["TR1", d, "J2"], nets: [net, "COM"], view: "2",
+      loops: [l.feed],
+      volts: [[`Sortie ${net}`, net], ["Masse isolée", "COM"]],
+      what: `T2 est toujours bloqué et ${d} conduit. Pendant que ${c} se recharge (étape 8), TR1 fournit aussi la charge branchée sur J2. Cela dure tant que TR1 a de l'énergie à rendre.`,
+      fails: [
+        { title: "Charge en court-circuit ou trop gourmande", cause: "Défaut dans l'appareil alimenté.",
+          symptom: "Tension effondrée ou redémarrages répétés.", effect: "Les deux sorties tombent, même si la carte est saine.",
+          check: "Débrancher la charge : si les tensions reviennent, la panne est en aval." },
+        { title: "Mauvais contact sur J2", cause: "Vis desserrée, oxydation ou soudure fissurée.",
+          symptom: `Tension correcte sur ${c}, trop basse sur la charge.`, effect: "Échauffement du bornier et coupures.",
+          check: "Comparer en charge la tension aux bornes du condensateur et sur J2." },
+      ],
+    },
+    {
+      title: `${c} prend le relais`, comps: [c, "J2"], nets: [net, "COM"], view: "1",
+      loops: [l.hold],
+      volts: [[`Sortie ${net}`, net], ["Masse isolée", "COM"]],
+      what: `TR1 est vide et T2 conduit de nouveau : ${d} se bloque et TR1 ne fournit plus rien. ${c} se décharge un peu dans la charge pour tenir la tension jusqu'au prochain blocage de T2. C'est ce qui rend la sortie continue.`,
+      fails: [
+        { title: `${c} a perdu sa capacité`, cause: "Chaleur et âge : l'électrolyte s'évapore.",
+          symptom: "La sortie baisse à chaque conduction de T2 : ondulation, charge instable.", effect: `${c} se vide trop vite pour tenir jusqu'au cycle suivant.`,
+          check: "Capacité et ESR hors tension, ondulation à l'oscilloscope." },
+      ],
+    },
+  ];
 };
 
+// Étapes 11 à 14 : la régulation, de la mesure du 5 V à l'action sur T2
+const regulation = (out: Out): Step[] => [
+  {
+    title: "Mesure du 5 V", comps: ["R9", "R8", "U1"], nets: ["OUT2", "REF", "COM"], view: "1",
+    loops: [MEASURE],
+    volts: [["Sortie 5 V", "OUT2"], ["REF de U1", "REF"], ["Masse isolée", "COM"]],
+    what: "Le 5 V varie avec la charge : il faut le surveiller. R9 et R8 en présentent environ la moitié à U1, sur REF. U1 compare REF à sa référence interne de 2,495 V. Si le 5 V monte trop, REF dépasse ce seuil et U1 conduit davantage. R8 règle la tension de sortie."
+      + (out === "12" ? " Le 12 V n'est pas mesuré : il suit le 5 V par le rapport de spires de TR1 et varie avec la charge de chaque sortie." : ""),
+    fails: [
+      { title: "R9 ouverte", cause: "Résistance coupée ou soudure fissurée.",
+        symptom: "Les deux sorties montent en surtension.", effect: "REF tombe à 0 V : U1 croit que le 5 V est trop bas et laisse T2 au maximum.",
+        check: "R9 ≈ 10 kΩ." },
+      { title: "R8 ouverte ou curseur usé", cause: "Usure, poussière ou soudure fissurée.",
+        symptom: "Sorties trop basses, ou qui sautent quand on touche R8.", effect: "REF monte : U1 croit que le 5 V est trop haut et réduit l'énergie.",
+        check: "Résistance de R8 sans coupure sur toute sa course." },
+    ],
+  },
+  {
+    title: "U1 allume la LED d'OK1", comps: ["R7", "OK1", "U1", "C5"], nets: ["OUT2", "LEDA", "LEDK", "COM"], view: "1",
+    loops: [LED],
+    volts: [["Sortie 5 V", "OUT2"], ["Anode de la LED", "LEDA"], ["Cathode, sur U1", "LEDK"], ["Masse isolée", "COM"]],
+    what: "Quand U1 conduit davantage, plus de courant traverse la LED d'OK1 : elle éclaire plus fort. L'écart mesuré sur le 5 V devient de la lumière, qui franchit l'isolation sans aucun fil. R7 limite ce courant. C5 empêche U1 de réagir trop vite.",
+    fails: [
+      { title: "OK1 coupé, côté LED", cause: "LED usée ou coupée, soudure fissurée.",
+        symptom: "Les deux sorties montent en surtension.", effect: "Aucune lumière : le primaire n'est plus averti. C6, C7 et la charge sont menacés.",
+        check: "LED ≈ 1,1 V en mode diode.", sim: "ok1" },
+      { title: "R7 ouverte ou U1 coupé", cause: "Surcharge, soudure fissurée ou U1 claqué.",
+        symptom: "Les deux sorties montent en surtension.", effect: "La LED ne reçoit plus de courant, comme si le 5 V était toujours trop bas.",
+        check: "R7 ≈ 470 Ω, U1 en mode diode." },
+      { title: "U1 en court-circuit", cause: "Surtension sur la sortie 5 V.",
+        symptom: "Sorties trop basses ou redémarrages répétés.", effect: "La LED éclaire en permanence : T2 est bloqué trop tôt à chaque cycle.",
+        check: "U1 en mode diode, entre K et A." },
+      { title: "C5 absent ou coupé", cause: "Condensateur fissuré ou oublié au montage.",
+        symptom: "Ondulation, sifflement.", effect: "U1 réagit trop vite : la correction oscille autour de la bonne valeur.",
+        check: "C5 ≈ 47 nF, sans court-circuit.", sim: "c5" },
+    ],
+  },
+  {
+    title: "C8, la réserve d'OK1 côté primaire", comps: ["TR1", "D6", "C8"], nets: ["AUX", "VAUX", "GND"], view: "1",
+    loops: [RESERVE],
+    volts: [["Auxiliaire de TR1", "AUX"], ["Réserve C8", "VAUX"], ["Masse primaire", "GND"]],
+    what: "La lumière d'OK1 ne fournit pas assez d'énergie pour commander T1 : elle ouvre seulement un passage. Il faut donc une source côté primaire. À chaque conduction de T2, l'enroulement auxiliaire recharge C8 à travers D6. D6 empêche C8 de se vider dans TR1 quand T2 est bloqué.",
+    fails: [
+      { title: "D6 ouverte", cause: "Diode coupée ou soudure fissurée.",
+        symptom: "Les deux sorties montent en surtension.", effect: "C8 reste vide : OK1 est éclairé, mais n'a aucun courant à envoyer vers T1.",
+        check: "D6 en mode diode." },
+      { title: "C8 sec", cause: "Chaleur et âge.",
+        symptom: "Régulation instable ou sorties trop hautes.", effect: "La réserve se vide trop vite pour commander T1 au bon moment.",
+        check: "Capacité et ESR de C8." },
+      { title: "C8 en court-circuit", cause: "Surtension ou fin de vie.",
+        symptom: "Surtension, ou démarrage impossible.", effect: "OK1 n'a plus de source, et l'enroulement auxiliaire est surchargé à travers D6.",
+        check: "Résistance entre + et − de C8." },
+    ],
+  },
+  {
+    title: "OK1 et T1 corrigent T2", comps: ["OK1", "R6", "T1", "T2"], nets: ["VAUX", "EOK", "T1B", "BASE", "GND"], view: "1",
+    loops: [CORRECT],
+    volts: [["Réserve C8", "VAUX"], ["Sortie d'OK1", "EOK"], ["Base de T1", "T1B"], ["Base de T2", "BASE"]],
+    what: "T1 conduit avant que le courant de T2 atteigne ≈ 0,4 A et bloque T2 plus tôt (étape 6, moment 4). TR1 stocke moins d'énergie à chaque cycle et le 5 V redescend. Si le 5 V baisse trop, tout s'inverse : la LED faiblit, T2 conduit plus longtemps et le 5 V remonte. La correction agit ainsi à chaque nouveau cycle, à partir de l'étape 6.",
+    fails: [
+      { title: "R6 ouverte ou OK1 coupé, côté transistor", cause: "Vieillissement ou soudure fissurée.",
+        symptom: "Les deux sorties montent en surtension.", effect: "T1 n'est plus averti : T2 va à chaque cycle jusqu'à sa limite de courant.",
+        check: "R6 ≈ 470 Ω. Tester OK1 en alimentant sa LED, ou le remplacer.", sim: "ok1" },
+      { title: "T1 en court-circuit", cause: "Transistor claqué.",
+        symptom: "Rail HV présent, aucune sortie.", effect: "La base de T2 reste à la masse : T2 ne s'amorce pas.",
+        check: "T1 en mode diode." },
+      { title: "T1 ouvert", cause: "Transistor claqué ou soudure fissurée.",
+        symptom: "Surtension, puis T2 et F1 détruits.", effect: "La régulation et la limite de courant disparaissent ensemble.",
+        check: "T1 en mode diode, puis T2 et R10." },
+    ],
+  },
+];
 export const TRIP: Record<Out, Step[]> = {
-  "5": [...INPUT, transfer("5"), RECT["5"], output("5")],
-  "12": [...INPUT, transfer("12"), RECT["12"], output("12")],
+  "5": [...INPUT, transfer("5"), RECT["5"], ...supply("5"), ...regulation("5")],
+  "12": [...INPUT, transfer("12"), RECT["12"], ...supply("12"), ...regulation("12")],
 };
 
 // Effet d'une panne simulée sur le parcours : étape touchée (à partir de 1, 0 si aucune), arrêt ou non
@@ -218,8 +302,8 @@ export const impact = (fault: Fault, out: Out): Impact | null => {
     case "c7": return out === "5"
       ? { at: 8, stop: false, text: "C7 ne filtre plus assez, le 5 V est ondulé." }
       : { at: 0, stop: false, text: "C7 filtre le 5 V : le parcours du 12 V est peu touché." };
-    case "ok1": return { at: 9, stop: false, text: "l'énergie arrive, mais sans régulation : les sorties sont en surtension." };
-    case "c5": return { at: 9, stop: false, text: "l'énergie arrive, mais la régulation est instable." };
+    case "ok1": return { at: 12, stop: false, text: "l'énergie arrive, mais sans régulation : les sorties sont en surtension." };
+    case "c5": return { at: 12, stop: false, text: "l'énergie arrive, mais la régulation est instable." };
     default: return null;
   }
 };

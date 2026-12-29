@@ -25,7 +25,7 @@ npm run build
 - Sens du courant : cycle complet, T2 conduit, T2 bloqué.
 - Sept pannes simulables.
 - Fiche de chaque composant et de chaque piste : rôle, tension par broche, contrôle hors tension.
-- Parcours guidé de l'énergie en 9 étapes, du secteur à la sortie 5 V ou 12 V, avec les défaillances de chaque étape et la boucle de courant complète (aller et retour par la masse).
+- Parcours guidé de l'énergie en 14 étapes, du secteur à la sortie 5 V ou 12 V puis à la régulation, avec les défaillances de chaque étape et la boucle de courant complète (aller et retour par la masse).
 
 La carte se trouve dans `src/RccFlybackPcb.tsx`, le panneau du parcours dans `src/ParcoursPanel.tsx` et ses textes dans `src/parcours.ts` et `src/boucles.ts`.
 
