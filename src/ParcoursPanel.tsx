@@ -1,6 +1,8 @@
 import type { Loop } from "./boucles";
 import { OUT_LABEL, TRIP, impact, type Fault, type Out } from "./parcours";
 
+export const stateLabel = (id: string, on: boolean | string) => `${id} ${typeof on === "string" ? on : on ? "conduit" : id[0] === "D" ? "bloquée" : "bloqué"}`;
+
 type Props = {
   out: Out;
   step: number; // à partir de 0
@@ -12,7 +14,8 @@ type Props = {
   faultLabel: (f: Fault) => string;
   netV: (n: string) => [string, number];
   netCol: (n: string) => string;
-  onGo: (out: Out, step: number) => void;
+  levelCol: (level: number) => string;
+  onGo: (out: Out, step: number, loop?: number) => void;
   onLoop: (i: number) => void;
   onAside: (i: number | null) => void;
   onFault: (f: Fault) => void;
@@ -24,6 +27,16 @@ type Props = {
 
 export default function ParcoursPanel(p: Props) {
   const steps = TRIP[p.out], s = steps[p.step], hit = p.power ? impact(p.fault, p.out) : null;
+  // Tension propre au moment affiché, si la carte fonctionne normalement
+  const now = p.live && p.fault === "ok" && p.aside === null ? s.loops[p.loop].volts : undefined;
+  const states = (p.aside === null ? s.loops[p.loop].states : undefined) ?? s.states;
+  // Précédent et Suivant passent par chaque moment d'une étape, sans en sauter
+  const next = () => (s.sequence && p.loop < s.loops.length - 1 ? p.onLoop(p.loop + 1) : p.onGo(p.out, p.step + 1));
+  const prev = () => {
+    if (s.sequence && p.loop > 0) return p.onLoop(p.loop - 1);
+    const q = steps[p.step - 1];
+    p.onGo(p.out, p.step - 1, q.sequence ? q.loops.length - 1 : 0);
+  };
   const boucle = (l: Loop) => (
     <div className="boucle">
       <p><span className="tag go">Aller</span> {l.chain[0].join(" → ")}</p>
@@ -47,7 +60,7 @@ export default function ParcoursPanel(p: Props) {
       <h3>Parcours de l'énergie</h3>
       <div className="outs" role="group" aria-label="Sortie suivie">
         {(["5", "12"] as Out[]).map((o) => (
-          <button key={o} aria-pressed={p.out === o} onClick={() => p.onGo(o, p.step)}>{OUT_LABEL[o]}</button>
+          <button key={o} aria-pressed={p.out === o} onClick={() => p.onGo(o, p.step, p.loop)}>{OUT_LABEL[o]}</button>
         ))}
       </div>
       <div className="steps" role="group" aria-label="Étapes">
@@ -59,8 +72,8 @@ export default function ParcoursPanel(p: Props) {
         })}
       </div>
       <div className="nav">
-        <button disabled={p.step === 0} onClick={() => p.onGo(p.out, p.step - 1)}>Précédent</button>
-        <button disabled={p.step === steps.length - 1} onClick={() => p.onGo(p.out, p.step + 1)}>Suivant</button>
+        <button disabled={p.step === 0} onClick={prev}>Précédent</button>
+        <button disabled={p.step === steps.length - 1 && !(s.sequence && p.loop < s.loops.length - 1)} onClick={next}>Suivant</button>
       </div>
       {!p.power && <p className="note">Secteur coupé : l'énergie ne circule pas. <button className="lnk" onClick={p.onPower}>Mettre sous tension</button></p>}
       {hit && <p className="note err"><b>{p.faultLabel(p.fault)} :</b> {hit.text}{" "}
@@ -69,10 +82,14 @@ export default function ParcoursPanel(p: Props) {
 
       <div key={`${p.out}-${p.step}`}>
         <h4 aria-live="polite">{p.step + 1}. {s.title}</h4>
+        {s.sequence && <div aria-live="polite"><b>Moment {s.loops[p.loop].label.replace(".", ` sur ${s.loops.length} :`)}</b></div>}
         <div className="mut">{parts(s.comps)}</div>
+        {states && p.live && p.fault !== "d8" && <div className="etats">
+          {Object.entries(states).map(([id, on]) => <span key={id} className={typeof on === "string" ? "mid" : on ? "on" : ""}>{stateLabel(id, on)}</span>)}
+        </div>}
         <table><tbody>
           {s.volts.map(([l, n]) => (
-            <tr key={n}><td><span className="sw" style={{ background: p.netCol(n) }} /><button className="lnk" onClick={() => p.onNet(n)}>{l}</button></td><td>{p.netV(n)[0]}</td></tr>
+            <tr key={n}><td><span className="sw" style={{ background: now?.[n] ? p.levelCol(now[n][1]) : p.netCol(n) }} /><button className="lnk" onClick={() => p.onNet(n)}>{l}</button></td><td>{now?.[n]?.[0] ?? p.netV(n)[0]}</td></tr>
           ))}
         </tbody></table>
         <p>{s.what}</p>
@@ -83,6 +100,7 @@ export default function ParcoursPanel(p: Props) {
             {s.loops.map((l, i) => <button key={l.label} aria-pressed={p.loop === i} onClick={() => p.onLoop(i)}>{l.label}</button>)}
           </div>}
           {boucle(s.loops[p.loop])}
+          {s.loops[p.loop].also && p.live && p.fault !== "d8" && <p className="mut">En retrait sur la carte : {s.loops[p.loop].alsoText}</p>}
         </>}
         <details className="masse">
           <summary>Pourquoi revenir à la masse ?</summary>
